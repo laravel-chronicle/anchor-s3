@@ -62,7 +62,7 @@ export ANCHOR_S3_TEST_RETENTION_MODE=GOVERNANCE     # the tier hard-fails on any
 composer test:aws
 ```
 
-A convenient pattern: `cp .env.example .env`, fill it in, then `set -a && source .env && set +a` before the command. One test - anchoring fails loudly when the credentials lack `s3:PutObjectRetention` - additionally needs a second, restricted key in `ANCHOR_S3_TEST_NOPERM_KEY` / `ANCHOR_S3_TEST_NOPERM_SECRET`; it skips cleanly without them.
+A convenient pattern: `cp .env.example .env`, fill it in, then `set -a && source .env && set +a` before the command. One test - anchoring fails loudly when the credentials lack `s3:PutObjectRetention` - additionally needs a second, restricted key in `ANCHOR_S3_TEST_NOPERM_KEY` / `ANCHOR_S3_TEST_NOPERM_SECRET`; it skips cleanly without them. Give that key `s3:PutObject` on `noperm/*` in the test bucket and nothing else: the test first writes a plain object with it, so that the refusal it then expects can only be the missing retention permission.
 
 **Read this before you create the bucket.**
 
