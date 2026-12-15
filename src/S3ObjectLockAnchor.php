@@ -90,8 +90,16 @@ class S3ObjectLockAnchor implements AnchorProvider
         $versionId = $result['VersionId'] ?? null;
 
         if (! is_string($etag) || ! is_string($versionId)) {
+            // PutObject succeeded, so the object is in the bucket: name its key.
+            // A missing VersionId almost always means versioning is off; a missing
+            // ETag points at the store or a proxy, so say which one it was.
+            $missing = implode(' and no ', array_keys(array_filter(
+                ['ETag' => $etag, 'VersionId' => $versionId],
+                fn (mixed $value): bool => ! is_string($value),
+            )));
+
             // TODO: Add a reference to `chronicle:anchor:doctor` once the doctor command from #4 is merged.
-            throw new RuntimeException("S3 PutObject to bucket '$this->bucket' did not return an ETag and VersionId (is Object Lock + versioning enabled on the bucket?).");
+            throw new RuntimeException("S3 PutObject to '$this->bucket/$key' returned no $missing (is Object Lock + versioning enabled on the bucket?).");
         }
 
         return new AnchorReceipt(

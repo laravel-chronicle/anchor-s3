@@ -257,11 +257,44 @@ it('anchor() throws when PutObject returns no ETag/VersionId (bucket not version
     $anchor = new S3ObjectLockAnchor(['bucket' => $bucket, 'prefix' => 'anchors'], $s3);
 
     expect(fn () => $anchor->anchor($cp))
-        ->toThrow(function (RuntimeException $e) use ($bucket) {
+        ->toThrow(function (RuntimeException $e) use ($bucket, $cp) {
             expect($e->getMessage())
-                ->toContain($bucket)
+                ->toContain("'$bucket/anchors/$cp->id.digest'")
+                ->toContain('returned no ETag and no VersionId')
                 ->toContain('Object Lock')
                 ->toContain('versioning');
+        });
+});
+
+it('anchor() names only the VersionId when PutObject returns an ETag but no VersionId', function () {
+    $cp = fakeCheckpoint();
+    $s3 = makeMockS3Client([new Result(['ETag' => '"etag-abc"'])]);
+
+    $anchor = new S3ObjectLockAnchor(['bucket' => 'worm-bucket', 'prefix' => 'anchors'], $s3);
+
+    expect(fn () => $anchor->anchor($cp))
+        ->toThrow(function (RuntimeException $e) use ($cp) {
+            expect($e->getMessage())
+                ->toContain("'worm-bucket/anchors/$cp->id.digest'")
+                ->toContain('returned no VersionId')
+                ->not->toContain('ETag')
+                ->toContain('Object Lock');
+        });
+});
+
+it('anchor() names only the ETag when PutObject returns a VersionId but no ETag', function () {
+    $cp = fakeCheckpoint();
+    $s3 = makeMockS3Client([new Result(['VersionId' => 'ver-123'])]);
+
+    $anchor = new S3ObjectLockAnchor(['bucket' => 'worm-bucket', 'prefix' => 'anchors'], $s3);
+
+    expect(fn () => $anchor->anchor($cp))
+        ->toThrow(function (RuntimeException $e) use ($cp) {
+            expect($e->getMessage())
+                ->toContain("'worm-bucket/anchors/$cp->id.digest'")
+                ->toContain('returned no ETag')
+                ->not->toContain('VersionId')
+                ->toContain('Object Lock');
         });
 });
 

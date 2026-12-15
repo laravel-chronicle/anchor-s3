@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- The exception thrown when S3 PutObject returns no ETag or VersionId now names the object key next to the bucket, and says which of the two was missing. Fixes #11.
+
 ---
 
 ## [1.1.1] - 2026-10-28
