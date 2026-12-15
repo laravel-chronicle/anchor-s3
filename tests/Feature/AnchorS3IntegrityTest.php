@@ -41,7 +41,16 @@ it('anchors a checkpoint to S3 Object Lock and passes chronicle:verify --anchors
 
             return new Result(['ETag' => '"etag-e2e"', 'VersionId' => 'ver-e2e']);
         },
-        // 2) GetObject from chronicle:verify --anchors.
+        // 2) ListObjectVersions from chronicle:verify --anchors: one version,
+        //    written just now, as the checkpoint was.
+        function (CommandInterface $cmd, RequestInterface $req): Result {
+            return new Result(['Versions' => [[
+                'Key' => (string) $cmd['Prefix'],
+                'VersionId' => 'ver-e2e',
+                'LastModified' => DateTimeResult::fromEpoch(time()),
+            ]]]);
+        },
+        // 3) GetObject of that version.
         function (CommandInterface $cmd, RequestInterface $req) use (&$capturedDigest): Result {
             return new Result([
                 'Body' => Utils::streamFor((string) $capturedDigest),
@@ -60,7 +69,8 @@ it('anchors a checkpoint to S3 Object Lock and passes chronicle:verify --anchors
     Chronicle::record()->actor(ref('a'))->action('a.one')->subject(ref('s'))->commit();
     app(CheckpointCreator::class)->create();
 
-    // --anchors re-reads the locked object (mock response 2) and matches digest.
+    // --anchors lists the key's versions and re-reads the locked one (mock
+    // responses 2 and 3), and matches the digest.
     $this->artisan('chronicle:verify', ['--checkpoints-only' => true, '--anchors' => true])
         ->assertSuccessful();
 });

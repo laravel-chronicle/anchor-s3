@@ -6,9 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- `verify()` read the bucket, key and version from the stored anchor row and checked only that one version. Someone who rewrote the ledger with a valid signing key and could write to S3 added a new version (or key, or bucket) holding the new digest and pointed the row at it, and `chronicle:verify --anchors` passed. `verify()` now accepts only the configured bucket and the checkpoint's own key, requires every version of the key to hold the digest under a lock, and requires the first one to have been written within `max_delay_days` (default 7) of the checkpoint. Low severity, [GHSA-qw6r-rhgq-5g5v](https://github.com/laravel-chronicle/anchor-s3/security/advisories/GHSA-qw6r-rhgq-5g5v). **Needs `s3:ListBucketVersions`**: without it every S3 anchor fails verification.
+
 ### Added
 - Checks for `chronicle:doctor` (Chronicle 1.18 or later): for each provider on `S3ObjectLockAnchor`, that its bucket can be reached and has versioning and Object Lock on, and the retention it locks anchors with. It warns about a `mode` or `retain_days` the provider does not take. Read calls only; needs `s3:GetBucketVersioning` and `s3:GetBucketObjectLockConfiguration`. Fixes #4.
 - `S3ObjectLockAnchor::bucket()`, `mode()` and `retainDays()`, the values the provider uses after its defaults.
+- `max_delay_days` provider setting (default 7): how many days after its checkpoint an anchor may be written and still verify. `S3ObjectLockAnchor::prefix()` and `maxDelayDays()`.
+- `chronicle:doctor` checks that anchor versions can be listed (`s3:ListBucketVersions`), and reports `max_delay_days`.
 - Connect and request timeouts on the default `S3Client`: 2 and 5 seconds, set with `CHRONICLE_S3_ANCHOR_CONNECT_TIMEOUT` and `CHRONICLE_S3_ANCHOR_TIMEOUT` (`0` turns one off). Before, an S3 call that hung blocked its caller with no limit. Fixes #23.
 
 ### Changed

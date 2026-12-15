@@ -9,6 +9,7 @@ use Chronicle\Anchoring\AnchorReceipt;
 use Chronicle\Anchoring\CheckpointDigest;
 use Chronicle\Checkpoints\Checkpoint;
 use Chronicle\Contracts\AnchorProvider;
+use DateTimeInterface;
 use InvalidArgumentException;
 use Psr\Http\Message\StreamInterface;
 use RuntimeException;
@@ -29,9 +30,20 @@ use Throwable;
  *    mode         - 'GOVERNANCE' (default) or 'COMPLIANCE'
  *    retain_days  - retention in days, an int or a string of digits such as
  *                   a value from env() (optional, default 3650)
+ *    max_delay_days - how many days after its checkpoint an anchor may be
+ *                   written and still verify (optional, default 7)
  */
 class S3ObjectLockAnchor implements AnchorProvider
 {
+    /** How many days after its checkpoint an anchor may be written, by default. */
+    public const DEFAULT_MAX_DELAY_DAYS = 7;
+
+    /** How much earlier than its checkpoint an anchor may be dated: clocks differ. */
+    protected const CLOCK_SKEW_SECONDS = 300;
+
+    /** More versions than this under one key, and the anchor fails. Retries leave a few. */
+    protected const MAX_VERSIONS = 10;
+
     protected string $bucket;
 
     protected string $prefix;
@@ -41,10 +53,12 @@ class S3ObjectLockAnchor implements AnchorProvider
 
     protected int $retainDays;
 
+    protected int $maxDelayDays;
+
     protected S3Client $s3;
 
     /**
-     * @param  array{bucket?: string|null, prefix?: string|null, mode?: string|null, retain_days?: int|string|null}  $config
+     * @param  array{bucket?: string|null, prefix?: string|null, mode?: string|null, retain_days?: int|string|null, max_delay_days?: int|string|null}  $config
      */
     public function __construct(array $config, S3Client $client)
     {
@@ -63,7 +77,8 @@ class S3ObjectLockAnchor implements AnchorProvider
         $this->bucket = $bucket;
         $this->prefix = is_string($prefix) && $prefix !== '' ? trim($prefix, '/') : 'chronicle/anchors';
         $this->mode = $mode === 'COMPLIANCE' ? 'COMPLIANCE' : 'GOVERNANCE';
-        $this->retainDays = self::parseRetainDays($retain) ?? 3650;
+        $this->retainDays = self::parseDays($retain) ?? 3650;
+        $this->maxDelayDays = self::parseDays($config['max_delay_days'] ?? null) ?? self::DEFAULT_MAX_DELAY_DAYS;
         $this->s3 = $client;
     }
 
@@ -91,6 +106,23 @@ class S3ObjectLockAnchor implements AnchorProvider
     }
 
     /**
+     * The key prefix anchors are written under.
+     */
+    public function prefix(): string
+    {
+        return $this->prefix;
+    }
+
+    /**
+     * How many days after its checkpoint an anchor may be written and still
+     * verify, after the default.
+     */
+    public function maxDelayDays(): int
+    {
+        return $this->maxDelayDays;
+    }
+
+    /**
      * How many days anchors are locked for, after the default.
      */
     public function retainDays(): int
@@ -99,13 +131,13 @@ class S3ObjectLockAnchor implements AnchorProvider
     }
 
     /**
-     * The days a retain_days value asks for: a whole number above 0, as an int
+     * The days a retain_days or max_delay_days value asks for: a whole number above 0, as an int
      * or as a string of digits, the way env() returns it. Null for anything
      * else, which means the default.
      *
      * @internal Also used by S3ObjectLockDoctorCheck, to warn about a value it does not take.
      */
-    public static function parseRetainDays(mixed $value): ?int
+    public static function parseDays(mixed $value): ?int
     {
         if (is_string($value) && ctype_digit($value)) {
             $value = (int) $value;
@@ -152,6 +184,19 @@ class S3ObjectLockAnchor implements AnchorProvider
         );
     }
 
+    /**
+     * Passes only when the receipt names a version of the checkpoint's own key
+     * in the configured bucket, every version of that key holds the
+     * checkpoint's digest under a lock, and the first one was written within
+     * max_delay_days of the checkpoint (GHSA-qw6r-rhgq-5g5v).
+     *
+     * Object Lock keeps every version, but does not stop new ones: someone who
+     * rewrites the ledger and can write to the bucket adds a version holding
+     * the new digest. The first version still holds the original digest.
+     *
+     * IAM: s3:ListBucketVersions on the bucket, s3:GetObject and
+     * s3:GetObjectVersion on its objects. Without them it fails.
+     */
     public function verify(Checkpoint $checkpoint, AnchorReceipt $receipt): bool
     {
         if ($receipt->reference === null) {
@@ -165,47 +210,119 @@ class S3ObjectLockAnchor implements AnchorProvider
 
         $bucketKey = substr($receipt->reference, 0, $at);
         $versionId = substr($receipt->reference, $at + 1);
+        $key = $this->objectKey($checkpoint);
 
-        $slash = strpos($bucketKey, '/');
-        if ($slash === false || $versionId === '') {
+        // Only the configured bucket and the checkpoint's own key: the stored
+        // reference can be rewritten too.
+        if ($bucketKey !== "$this->bucket/$key" || $versionId === '') {
             return false;
         }
 
-        $bucket = substr($bucketKey, 0, $slash);
-        $key = substr($bucketKey, $slash + 1);
+        $versions = $this->versionsOf($key);
 
-        try {
-            $result = $this->s3->getObject([
-                'Bucket' => $bucket,
-                'Key' => $key,
-                'VersionId' => $versionId,
-            ]);
-        } catch (Throwable) {
+        if ($versions === null || ! isset($versions[$versionId])) {
             return false;
         }
 
-        $body = $result['Body'];
-        $stored = $body instanceof StreamInterface ? (string) $body : (is_string($body) ? $body : '');
+        $created = $checkpoint->created_at->getTimestamp();
+        $first = min($versions);
 
-        if (! hash_equals(CheckpointDigest::for($checkpoint), $stored)) {
+        if ($first < $created - self::CLOCK_SKEW_SECONDS || $first > $created + $this->maxDelayDays * 86_400) {
             return false;
         }
 
-        $mode = $result['ObjectLockMode'] ?? null;
-        $retainUntil = $result['ObjectLockRetainUntilDate'] ?? null;
+        $digest = CheckpointDigest::for($checkpoint);
 
-        if (! is_string($mode) || $mode === '' || $retainUntil === null) {
-            return false;
-        }
+        foreach (array_keys($versions) as $id) {
+            $etag = $this->lockedDigestEtag($key, (string) $id, $digest);
 
-        if ($receipt->proof !== null) {
-            $etag = $result['ETag'] ?? null;
-            if (! is_string($etag) || ! hash_equals($receipt->proof, $etag)) {
+            if ($etag === null) {
+                return false;
+            }
+
+            if ($id === $versionId && $receipt->proof !== null && ! hash_equals($receipt->proof, $etag)) {
                 return false;
             }
         }
 
         return true;
+    }
+
+    /**
+     * When each version of the key was written, by version id. Null when they
+     * can't be listed, or when there are more than an anchor can have.
+     *
+     * @return array<string, int>|null
+     */
+    protected function versionsOf(string $key): ?array
+    {
+        $versions = [];
+
+        try {
+            $pages = $this->s3->getPaginator('ListObjectVersions', ['Bucket' => $this->bucket, 'Prefix' => $key]);
+
+            foreach ($pages as $page) {
+                /** @var mixed $listed */
+                $listed = $page['Versions'] ?? [];
+
+                foreach (is_array($listed) ? $listed : [] as $version) {
+                    // The prefix also matches longer keys.
+                    if (! is_array($version) || ($version['Key'] ?? null) !== $key) {
+                        continue;
+                    }
+
+                    $id = $version['VersionId'] ?? null;
+                    $modified = $version['LastModified'] ?? null;
+
+                    if (! is_string($id) || ! $modified instanceof DateTimeInterface) {
+                        return null;
+                    }
+
+                    $versions[$id] = $modified->getTimestamp();
+
+                    if (count($versions) > self::MAX_VERSIONS) {
+                        return null;
+                    }
+                }
+            }
+        } catch (Throwable) {
+            return null;
+        }
+
+        return $versions;
+    }
+
+    /**
+     * The ETag of a version that holds the digest under a lock, else null.
+     */
+    protected function lockedDigestEtag(string $key, string $versionId, string $digest): ?string
+    {
+        try {
+            $result = $this->s3->getObject([
+                'Bucket' => $this->bucket,
+                'Key' => $key,
+                'VersionId' => $versionId,
+            ]);
+        } catch (Throwable) {
+            return null;
+        }
+
+        $body = $result['Body'];
+        $stored = $body instanceof StreamInterface ? (string) $body : (is_string($body) ? $body : '');
+
+        if (! hash_equals($digest, $stored)) {
+            return null;
+        }
+
+        $mode = $result['ObjectLockMode'] ?? null;
+        $retainUntil = $result['ObjectLockRetainUntilDate'] ?? null;
+        $etag = $result['ETag'] ?? null;
+
+        if (! is_string($mode) || $mode === '' || $retainUntil === null || ! is_string($etag)) {
+            return null;
+        }
+
+        return $etag;
     }
 
     protected function objectKey(Checkpoint $checkpoint): string
