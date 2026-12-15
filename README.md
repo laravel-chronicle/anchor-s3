@@ -70,6 +70,25 @@ Enable anchoring and register the provider in your published `config/chronicle.p
 
 New checkpoints are then anchored automatically. You can also anchor on demand and attest stored anchors with the Chronicle Artisan commands - see the [documentation](https://laravel-chronicle.dev/docs/artisan-commands) for the current command set, since those commands live in the core package.
 
+## Checking the setup
+
+With Chronicle 1.18 or later, `php artisan chronicle:doctor` also checks each provider on `S3ObjectLockAnchor`, under the heading "S3 Object Lock":
+
+```text
+S3 Object Lock
+  ✓ Bucket my-chronicle-anchors (s3-object-lock) can be reached
+  ✓ Versioning is on for my-chronicle-anchors
+  ✗ Object Lock is off for my-chronicle-anchors
+    Once versioning is on, turn it on: aws s3api put-object-lock-configuration --bucket my-chronicle-anchors --object-lock-configuration '{"ObjectLockEnabled":"Enabled"}'.
+  ✓ s3-object-lock locks anchors in GOVERNANCE mode for 3650 days
+```
+
+- **Reachable** - the bucket exists and the credentials can read it. If not, the two checks after it are skipped.
+- **Versioning** and **Object Lock** - both must be on, or S3 refuses the anchor.
+- **Retention** - the mode and days the provider locks anchors with. It warns when `mode` or `retain_days` is set to a value the provider does not take, and so falls back to the default: a lowercase `compliance`, or a `retain_days` from `env()`, which is a string.
+
+It makes two read calls per bucket and writes nothing, so it can run in a deploy script. It checks nothing while anchoring is off.
+
 ## Required IAM actions
 
 On the anchor bucket (both the bucket ARN and `arn:aws:s3:::my-chronicle-anchors/*`):
@@ -81,6 +100,13 @@ On the anchor bucket (both the bucket ARN and `arn:aws:s3:::my-chronicle-anchors
 | `s3:GetObject`          | `verify()` | Re-read the exact object version       |
 | `s3:GetObjectVersion`   | `verify()` | Read by `VersionId`                    |
 | `s3:GetObjectRetention` | `verify()` | Confirm lock metadata is present       |
+
+For `chronicle:doctor`, also on the bucket ARN:
+
+| Action                                | Why                          |
+|---------------------------------------|------------------------------|
+| `s3:GetBucketVersioning`              | Check that versioning is on  |
+| `s3:GetBucketObjectLockConfiguration` | Check that Object Lock is on |
 
 Grant **no** `s3:DeleteObject*`. Anchors are write-once by design, and withholding delete permission is a second layer of defense behind the lock itself.
 

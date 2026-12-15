@@ -71,6 +71,32 @@ class S3ObjectLockAnchor implements AnchorProvider
         return 's3-object-lock';
     }
 
+    /**
+     * The bucket anchors are written to.
+     */
+    public function bucket(): string
+    {
+        return $this->bucket;
+    }
+
+    /**
+     * The retention mode anchors are locked in, after the default.
+     *
+     * @return 'COMPLIANCE'|'GOVERNANCE'
+     */
+    public function mode(): string
+    {
+        return $this->mode;
+    }
+
+    /**
+     * How many days anchors are locked for, after the default.
+     */
+    public function retainDays(): int
+    {
+        return $this->retainDays;
+    }
+
     public function anchor(Checkpoint $checkpoint): AnchorReceipt
     {
         $digest = CheckpointDigest::for($checkpoint);
@@ -98,8 +124,7 @@ class S3ObjectLockAnchor implements AnchorProvider
                 fn (mixed $value): bool => ! is_string($value),
             )));
 
-            // TODO: Add a reference to `chronicle:anchor:doctor` once the doctor command from #4 is merged.
-            throw new RuntimeException("S3 PutObject to '$this->bucket/$key' returned no $missing (is Object Lock + versioning enabled on the bucket?).");
+            throw new RuntimeException("S3 PutObject to '$this->bucket/$key' returned no $missing (is Object Lock + versioning enabled on the bucket?). Run php artisan chronicle:doctor (Chronicle 1.18 or later) to check the bucket.");
         }
 
         return new AnchorReceipt(

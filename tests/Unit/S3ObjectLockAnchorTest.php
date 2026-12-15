@@ -220,7 +220,8 @@ it('anchor() throws when PutObject returns no ETag/VersionId (bucket not version
                 ->toContain("'$bucket/anchors/$cp->id.digest'")
                 ->toContain('returned no ETag and no VersionId')
                 ->toContain('Object Lock')
-                ->toContain('versioning');
+                ->toContain('versioning')
+                ->toContain('php artisan chronicle:doctor');
         });
 });
 
