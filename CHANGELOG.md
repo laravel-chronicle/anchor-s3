@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - The exception thrown when S3 PutObject returns no ETag or VersionId now names the object key next to the bucket, and says which of the two was missing. It also points at `chronicle:doctor`. Fixes #11.
+- `retain_days` now also takes a string of digits, such as a value from `env()`. Before, `'365'` fell back to 3650 days without an error; now new anchors are locked for 365 days. If your config passes `retain_days` as a string, check that it is the retention you want. Anything that is not a whole number above 0 still means 3650. Fixes #24.
 
 ---
 

@@ -27,7 +27,8 @@ use Throwable;
  *    bucket       - Object-Lock-enabled bucket (required)
  *    prefix       - key prefix (optional, default 'chronicle/anchors')
  *    mode         - 'GOVERNANCE' (default) or 'COMPLIANCE'
- *    retain_days  - retention in days (optional, default 3650)
+ *    retain_days  - retention in days, an int or a string of digits such as
+ *                   a value from env() (optional, default 3650)
  */
 class S3ObjectLockAnchor implements AnchorProvider
 {
@@ -43,7 +44,7 @@ class S3ObjectLockAnchor implements AnchorProvider
     protected S3Client $s3;
 
     /**
-     * @param  array{bucket?: string|null, prefix?: string|null, mode?: string|null, retain_days?: int|null}  $config
+     * @param  array{bucket?: string|null, prefix?: string|null, mode?: string|null, retain_days?: int|string|null}  $config
      */
     public function __construct(array $config, S3Client $client)
     {
@@ -62,7 +63,7 @@ class S3ObjectLockAnchor implements AnchorProvider
         $this->bucket = $bucket;
         $this->prefix = is_string($prefix) && $prefix !== '' ? trim($prefix, '/') : 'chronicle/anchors';
         $this->mode = $mode === 'COMPLIANCE' ? 'COMPLIANCE' : 'GOVERNANCE';
-        $this->retainDays = is_int($retain) && $retain > 0 ? $retain : 3650;
+        $this->retainDays = self::parseRetainDays($retain) ?? 3650;
         $this->s3 = $client;
     }
 
@@ -95,6 +96,22 @@ class S3ObjectLockAnchor implements AnchorProvider
     public function retainDays(): int
     {
         return $this->retainDays;
+    }
+
+    /**
+     * The days a retain_days value asks for: a whole number above 0, as an int
+     * or as a string of digits, the way env() returns it. Null for anything
+     * else, which means the default.
+     *
+     * @internal Also used by S3ObjectLockDoctorCheck, to warn about a value it does not take.
+     */
+    public static function parseRetainDays(mixed $value): ?int
+    {
+        if (is_string($value) && ctype_digit($value)) {
+            $value = (int) $value;
+        }
+
+        return is_int($value) && $value > 0 ? $value : null;
     }
 
     public function anchor(Checkpoint $checkpoint): AnchorReceipt

@@ -251,6 +251,8 @@ it('reports the retention the provider locks anchors with', function (array $con
     'GOVERNANCE' => [['mode' => 'GOVERNANCE', 'retain_days' => 30], 's3-object-lock locks anchors in GOVERNANCE mode for 30 days'],
     'COMPLIANCE' => [['mode' => 'COMPLIANCE', 'retain_days' => 3650], 's3-object-lock locks anchors in COMPLIANCE mode for 3650 days'],
     'an empty mode' => [['mode' => ''], 's3-object-lock locks anchors in GOVERNANCE mode for 3650 days'],
+    'retain_days from env()' => [['retain_days' => '365'], 's3-object-lock locks anchors in GOVERNANCE mode for 365 days'],
+    'an empty retain_days' => [['retain_days' => ''], 's3-object-lock locks anchors in GOVERNANCE mode for 3650 days'],
 ]);
 
 it('warns about a mode the provider does not take', function () {
@@ -273,9 +275,10 @@ it('warns about a retain_days the provider does not take', function (mixed $days
 
     expect($result->status)->toBe(DoctorStatus::Warning)
         ->and($result->message)->toBe("s3-object-lock locks anchors in GOVERNANCE mode for 3650 days: its retain_days $shown is not a whole number above 0")
-        ->and($result->fix)->toContain('(int)');
+        ->and($result->fix)->toBe('Set retain_days to a whole number of days, such as 3650.');
 })->with([
-    'a string from env()' => ['365', "'365'"],
+    'text' => ['ten years', "'ten years'"],
+    'a decimal string' => ['36.5', "'36.5'"],
     'zero' => [0, '0'],
 ]);
 
