@@ -389,7 +389,7 @@ it('takes the time of the first version, not of a later retry', function () {
 /*
  * The record (IndexedAnchorProvider, Chronicle 1.20): core checks the bucket
  * by checkpoint id, without the anchor row (GHSA-r6xh-rq3p-q94f), and lists
- * it to find anchors whose checkpoint is gone (GHSA-r247-2phq-4cgj).
+ * it to find anchors whose checkpoint is gone.
  */
 
 it('verifies the stored anchor of a checkpoint without a receipt', function () {

@@ -253,7 +253,7 @@ class S3ObjectLockAnchor implements IndexedAnchorProvider
     /**
      * The id of every checkpoint with an anchor under the prefix, from all
      * versions, so a delete marker hides none. Chronicle 1.20 fails
-     * verification on one whose checkpoint is gone (GHSA-r247-2phq-4cgj).
+     * verification on one whose checkpoint is gone.
      * Keys other than <prefix>/<id>.digest are skipped. Throws when the
      * bucket can't be listed.
      *

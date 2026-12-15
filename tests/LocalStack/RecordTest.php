@@ -5,7 +5,7 @@ declare(strict_types=1);
 /*
  * LocalStack tier. chronicle:verify --anchors checks the bucket by checkpoint
  * id, not the anchor rows (GHSA-r6xh-rq3p-q94f), and fails on an anchor whose
- * checkpoint is gone (GHSA-r247-2phq-4cgj). Real versions and listings; the
+ * checkpoint is gone. Real versions and listings; the
  * lock itself is not enforced by LocalStack and nothing here relies on it.
  */
 
