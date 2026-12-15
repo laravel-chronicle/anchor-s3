@@ -36,5 +36,9 @@ class AnchorS3ServiceProvider extends ServiceProvider
                 'version' => 'latest',
             ]);
         });
+
+        // chronicle:doctor (core 1.18+) runs every check with this tag. On an
+        // older core nothing reads the tag, so this package does not need 1.18.
+        $this->app->tag([S3ObjectLockDoctorCheck::class], 'chronicle.doctor');
     }
 }
