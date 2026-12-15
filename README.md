@@ -18,6 +18,17 @@ composer require laravel-chronicle/anchor-s3
 
 The package auto-registers `AnchorS3ServiceProvider`, which binds a default `Aws\S3\S3Client` from `AWS_DEFAULT_REGION` and the standard AWS credential chain.
 
+The client waits at most 2 seconds for a connection to S3 and 5 seconds for a whole request. Without a limit, an S3 call that hangs would block a queue worker, `chronicle:verify --anchors` or `chronicle:doctor`. Change them with:
+
+```dotenv
+CHRONICLE_S3_ANCHOR_CONNECT_TIMEOUT=2
+CHRONICLE_S3_ANCHOR_TIMEOUT=5
+```
+
+- Decimals are fine. `0` turns a timeout off. An empty value means the default. Anything else, a negative number included, stops the client from being built, and `chronicle:doctor` names the setting.
+- The SDK retries a failed call, so one call can take a few times the timeout.
+- To configure the client yourself (credentials, endpoint, anything else), re-bind `Aws\S3\S3Client` in your `AppServiceProvider`. The timeouts then come from your binding.
+
 ## Choosing a retention mode
 
 Object Lock has two retention modes, and the choice has consequences that are easy to underestimate. Read this before you create a bucket.
