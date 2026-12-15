@@ -5,7 +5,6 @@ declare(strict_types=1);
 use Aws\Api\DateTimeResult;
 use Aws\CommandInterface;
 use Aws\Result;
-use Aws\S3\S3Client;
 use Chronicle\AnchorS3\S3ObjectLockAnchor;
 use Chronicle\Checkpoints\CheckpointCreator;
 use Chronicle\Facades\Chronicle;
@@ -52,8 +51,8 @@ it('anchors a checkpoint to S3 Object Lock and passes chronicle:verify --anchors
         },
     ]);
 
-    // Bind the mock client so AnchorManager autowires it into S3ObjectLockAnchor.
-    $this->app->instance(S3Client::class, $client);
+    // Every anchor's client is the mock.
+    useS3Client($client);
 
     // Record + create a checkpoint -> the sync queue runs AnchorCheckpointJob ->
     // S3ObjectLockAnchor::anchor() PutObjects the digest (mock response 1).

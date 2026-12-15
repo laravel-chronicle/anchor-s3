@@ -9,7 +9,6 @@ declare(strict_types=1);
  * way S3 does; it enforces nothing, and this check reads only.
  */
 
-use Aws\S3\S3Client;
 use Chronicle\AnchorS3\S3ObjectLockAnchor;
 use Chronicle\AnchorS3\S3ObjectLockDoctorCheck;
 use Chronicle\Doctor\DoctorResult;
@@ -20,7 +19,7 @@ use Chronicle\Doctor\DoctorStatus;
  */
 function localStackDoctor(string $bucket): array
 {
-    app()->instance(S3Client::class, makeLocalStackClient());
+    useS3Client(makeLocalStackClient());
     config([
         'chronicle.anchoring.enabled' => true,
         'chronicle.anchoring.providers' => [

@@ -30,8 +30,6 @@ use Throwable;
  */
 final class S3ObjectLockDoctorCheck implements DoctorCheck
 {
-    private ?S3Client $s3 = null;
-
     public function __construct(
         private readonly Container $container,
     ) {
@@ -60,7 +58,7 @@ final class S3ObjectLockDoctorCheck implements DoctorCheck
                 continue;
             }
 
-            yield from $this->bucket((string) $name, $anchor->bucket());
+            yield from $this->bucket((string) $name, $anchor);
             yield $this->retention((string) $name, $config, $anchor);
         }
     }
@@ -94,12 +92,13 @@ final class S3ObjectLockDoctorCheck implements DoctorCheck
      *
      * @return iterable<DoctorResult>
      */
-    private function bucket(string $name, string $bucket): iterable
+    private function bucket(string $name, S3ObjectLockAnchor $anchor): iterable
     {
+        $bucket = $anchor->bucket();
         $label = "Bucket $bucket ($name)";
 
         try {
-            $s3 = $this->s3 ??= $this->container->make(S3Client::class);
+            $s3 = $anchor->client();
             $versioning = $s3->getBucketVersioning(['Bucket' => $bucket]);
         } catch (Throwable $e) {
             yield $this->unreachable($label, $e);
@@ -159,15 +158,15 @@ final class S3ObjectLockDoctorCheck implements DoctorCheck
             ),
             $e instanceof AwsException && $e->getAwsErrorCode() === 'NoSuchBucket' => DoctorResult::failure(
                 "$label does not exist",
-                'Check the bucket name, and the region of the S3 client (AWS_DEFAULT_REGION).',
+                'Check the bucket name, and the region of the S3 client (client.region of the provider, or AWS_DEFAULT_REGION).',
             ),
             $e instanceof AwsException => DoctorResult::failure(
                 "$label can't be reached (".self::code($e).')',
-                'Check the bucket name, the region (AWS_DEFAULT_REGION), and that the IAM principal may call s3:GetBucketVersioning on the bucket.',
+                'Check the bucket name, the region (client.region of the provider, or AWS_DEFAULT_REGION), and that the IAM principal may call s3:GetBucketVersioning on the bucket.',
             ),
             default => DoctorResult::failure(
                 "$label can't be reached (".class_basename($e).')',
-                'Check the bucket name, and the region of the S3 client (AWS_DEFAULT_REGION).',
+                'Check the bucket name, and the region of the S3 client (client.region of the provider, or AWS_DEFAULT_REGION).',
             ),
         };
     }
