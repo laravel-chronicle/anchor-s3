@@ -100,6 +100,14 @@ class S3ObjectLockAnchor implements IndexedAnchorProvider
     }
 
     /**
+     * The S3 client the provider reads and writes with.
+     */
+    public function client(): S3Client
+    {
+        return $this->s3;
+    }
+
+    /**
      * The bucket anchors are written to.
      */
     public function bucket(): string

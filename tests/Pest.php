@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Aws\MockHandler;
 use Aws\S3\S3Client;
+use Chronicle\AnchorS3\S3ClientFactory;
 use Chronicle\AnchorS3\Tests\TestCase;
 use Chronicle\Checkpoints\Checkpoint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -73,6 +74,23 @@ function makeCheckpoint(string $id = '01J0S3ANCHORTESTCHECKPOINT0'): Checkpoint
     $cp->created_at = now()->startOfSecond();
 
     return $cp;
+}
+
+/**
+ * Build every anchor's client as this one: binds an S3ClientFactory that
+ * returns it, as an application would to supply its own client.
+ */
+function useS3Client(S3Client $client): void
+{
+    app()->instance(S3ClientFactory::class, new class($client) extends S3ClientFactory
+    {
+        public function __construct(private readonly S3Client $client) {}
+
+        public function make(array $options = []): S3Client
+        {
+            return $this->client;
+        }
+    });
 }
 
 /**

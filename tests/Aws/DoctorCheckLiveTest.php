@@ -36,7 +36,7 @@ beforeEach(function () {
  */
 function awsDoctor(S3Client $s3, string $bucket): array
 {
-    app()->instance(S3Client::class, $s3);
+    useS3Client($s3);
     config([
         'chronicle.anchoring.enabled' => true,
         'chronicle.anchoring.providers' => [

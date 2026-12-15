@@ -16,10 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With Chronicle 1.20, `chronicle:verify --anchors` also lists the prefix and fails on an anchor whose checkpoint is gone. One prefix now holds the anchors of one ledger; list checkpoints lost in a database restore in `missing_checkpoints`.
 - `max_delay_days` provider setting (default 7): how many days after its checkpoint an anchor may be written and still verify. `S3ObjectLockAnchor::prefix()` and `maxDelayDays()`.
 - `chronicle:doctor` checks that anchor versions can be listed (`s3:ListBucketVersions`), and reports `max_delay_days`.
+- A `client` provider setting: `Aws\S3\S3Client` options for that provider's client, such as `region`, `credentials` or `endpoint`, over the defaults. `S3ObjectLockAnchor::client()` returns the client. `Chronicle\AnchorS3\S3ClientFactory` builds the clients; bind a subclass to build them yourself. Fixes #30.
 - Connect and request timeouts on the default `S3Client`: 2 and 5 seconds, set with `CHRONICLE_S3_ANCHOR_CONNECT_TIMEOUT` and `CHRONICLE_S3_ANCHOR_TIMEOUT` (`0` turns one off). Before, an S3 call that hung blocked its caller with no limit. Fixes #23.
 
 ### Changed
 - Requires `laravel-chronicle/core` ^1.20 (was ^1.11): `S3ObjectLockAnchor` implements its `IndexedAnchorProvider`, with `verifyStored()` and `anchoredCheckpointIds()`.
+- The package no longer binds `Aws\S3\S3Client` for the whole application. Each anchor gets its own client from `S3ClientFactory`, and `chronicle:doctor` checks each bucket with the client of its provider. Before, any code that resolved `S3Client` got the anchor's client and its 5 second timeout, and an `S3Client` bound by another package registered later was used for anchors. **Upgrade:** if your application re-bound `Aws\S3\S3Client` to configure the anchor's client, that binding is no longer used for anchors: move its options to the provider's `client` setting, or bind `S3ClientFactory`. Fixes #30.
 - The exception thrown when S3 PutObject returns no ETag or VersionId now names the object key next to the bucket, and says which of the two was missing. It also points at `chronicle:doctor`. Fixes #11.
 - `retain_days` now also takes a string of digits, such as a value from `env()`. Before, `'365'` fell back to 3650 days without an error; now new anchors are locked for 365 days. If your config passes `retain_days` as a string, check that it is the retention you want. Anything that is not a whole number above 0 still means 3650. Fixes #24.
 

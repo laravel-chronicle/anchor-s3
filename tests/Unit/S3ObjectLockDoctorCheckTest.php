@@ -8,6 +8,7 @@ use Aws\MockHandler;
 use Aws\Result;
 use Aws\S3\Exception\S3Exception;
 use Aws\S3\S3Client;
+use Chronicle\AnchorS3\S3ClientFactory;
 use Chronicle\AnchorS3\S3ObjectLockAnchor;
 use Chronicle\AnchorS3\S3ObjectLockDoctorCheck;
 use Chronicle\Doctor\DoctorResult;
@@ -26,7 +27,7 @@ function s3DoctorAnswers(array $responses): ArrayObject
     $asked = new ArrayObject;
     $mock = new MockHandler($responses);
 
-    app()->instance(S3Client::class, new S3Client([
+    useS3Client(new S3Client([
         'region' => 'us-east-1',
         'version' => 'latest',
         'retries' => 0,
@@ -320,7 +321,7 @@ it('shows its results in chronicle:doctor', function () {
 it('leaves a bad timeout to the Anchoring check, which names it', function () {
     s3DoctorUse();
     config()->set('chronicle-anchor-s3.timeout', 'five');
-    app()->forgetInstance(S3Client::class);
+    app()->forgetInstance(S3ClientFactory::class);
 
     expect(s3Doctor())->toBe([]);
 
@@ -355,3 +356,18 @@ it('reports max_delay_days, and warns about one the provider does not take', fun
     'from env()' => ['2', DoctorStatus::Ok, 's3-object-lock locks anchors in GOVERNANCE mode for 3650 days, and verifies anchors written up to 2 days after their checkpoint'],
     'zero' => [0, DoctorStatus::Warning, 's3-object-lock locks anchors in GOVERNANCE mode for 3650 days, and verifies anchors written up to 7 days after their checkpoint: its max_delay_days 0 is not a whole number above 0'],
 ]);
+
+it('checks each bucket with the client of its provider, not an S3Client the application binds', function () {
+    // An S3Client bound for something else is never asked (#30).
+    s3DoctorUse();
+    $asked = s3DoctorAnswers([s3DoctorVersioning(), s3DoctorObjectLock(), s3DoctorListing()]);
+    app()->instance(S3Client::class, new S3Client([
+        'region' => 'us-east-1',
+        'version' => 'latest',
+        'credentials' => ['key' => 'k', 'secret' => 's'],
+        'handler' => fn () => throw new RuntimeException('The application client must not be used.'),
+    ]));
+
+    expect(s3DoctorStatuses(s3Doctor()))->toBe([DoctorStatus::Ok, DoctorStatus::Ok, DoctorStatus::Ok, DoctorStatus::Ok, DoctorStatus::Ok])
+        ->and($asked->getArrayCopy())->toBe(['GetBucketVersioning:worm-bucket', 'GetObjectLockConfiguration:worm-bucket', 'ListObjectVersions:worm-bucket']);
+});

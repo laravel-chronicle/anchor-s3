@@ -18,7 +18,7 @@ composer require laravel-chronicle/anchor-s3
 
 anchor-s3 1.2 needs Chronicle 1.20 or later.
 
-The package auto-registers `AnchorS3ServiceProvider`, which binds a default `Aws\S3\S3Client` from `AWS_DEFAULT_REGION` and the standard AWS credential chain.
+The package auto-registers `AnchorS3ServiceProvider`. Each provider on `S3ObjectLockAnchor` gets its own `Aws\S3\S3Client`, from `AWS_DEFAULT_REGION` and the standard AWS credential chain, with the provider's `client` options over them (see [Registration](#registration)). The package does not bind `Aws\S3\S3Client` for your application: other code that resolves it doesn't get the anchor's client, and an `S3Client` your application or another package binds is not used for anchors.
 
 The client waits at most 2 seconds for a connection to S3 and 5 seconds for a whole request. Without a limit, an S3 call that hangs would block a queue worker, `chronicle:verify --anchors` or `chronicle:doctor`. Change them with:
 
@@ -29,7 +29,7 @@ CHRONICLE_S3_ANCHOR_TIMEOUT=5
 
 - Decimals are fine. `0` turns a timeout off. An empty value means the default. Anything else, a negative number included, stops the client from being built, and `chronicle:doctor` names the setting.
 - The SDK retries a failed call, so one call can take a few times the timeout.
-- To configure the client yourself (credentials, endpoint, anything else), re-bind `Aws\S3\S3Client` in your `AppServiceProvider`. The timeouts then come from your binding.
+- To build the clients yourself, bind `Chronicle\AnchorS3\S3ClientFactory` in your `AppServiceProvider` to a subclass whose `make()` returns your client. The timeouts then come from your client.
 
 ## Choosing a retention mode
 
@@ -77,12 +77,17 @@ Enable anchoring and register the provider in your published `config/chronicle.p
             'mode' => 'GOVERNANCE',            // 'GOVERNANCE' or 'COMPLIANCE'; unset defaults to GOVERNANCE
             'retain_days' => env('CHRONICLE_S3_ANCHOR_RETAIN_DAYS', 3650), // optional; defaults to 3650
             'max_delay_days' => 7,             // optional; see "How it works"
+            'client' => [                      // optional: any Aws\S3\S3Client option
+                'region' => env('CHRONICLE_S3_ANCHOR_REGION', 'eu-central-1'),
+            ],
         ],
     ],
 ],
 ```
 
 `retain_days` takes an int or a string of digits, so a value from `env()` works (anchor-s3 1.2.0 or later; before, a string fell back to 3650 days). Anything else, such as `0` or `36.5`, means the default.
+
+`client` (anchor-s3 1.2.0 or later) takes any `Aws\S3\S3Client` constructor option, over the defaults: `region` for a bucket in another region than `AWS_DEFAULT_REGION`, `credentials` for an account of its own, `endpoint` for an S3-compatible store, or `http` timeouts. Providers with the same plain options share a client.
 
 New checkpoints are then anchored automatically. You can also anchor on demand and attest stored anchors with the Chronicle Artisan commands - see the [documentation](https://laravel-chronicle.dev/docs/artisan-commands) for the current command set, since those commands live in the core package.
 

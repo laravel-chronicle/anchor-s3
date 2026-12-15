@@ -9,7 +9,6 @@ declare(strict_types=1);
  * lock itself is not enforced by LocalStack and nothing here relies on it.
  */
 
-use Aws\S3\S3Client;
 use Chronicle\Anchoring\CheckpointAnchor;
 use Chronicle\Anchoring\CheckpointDigest;
 use Chronicle\Anchoring\NullAnchor;
@@ -24,7 +23,7 @@ use Illuminate\Support\Facades\DB;
 beforeEach(function () {
     $this->s3 = makeLocalStackClient();
     $this->bucket = createLocalStackLockBucket($this->s3);
-    $this->app->instance(S3Client::class, $this->s3);
+    useS3Client($this->s3);
     $this->useEloquentDriver();
     config([
         'queue.default' => 'sync',
