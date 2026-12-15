@@ -139,7 +139,7 @@ Grant **no** `s3:DeleteObject*`. Anchors are write-once by design, and withholdi
 
 Object Lock keeps every version of a key, but it doesn't stop new ones. Someone who rewrites the ledger, re-signs it and can write to the bucket could add a version holding the new digest and point the anchor at it. The first version still holds the original digest, so the anchor fails. Checking only the receipt's version was not enough before 1.2.0 ([GHSA-qw6r-rhgq-5g5v](https://github.com/laravel-chronicle/anchor-s3/security/advisories/GHSA-qw6r-rhgq-5g5v)).
 
-The time window keeps a checkpoint made again under a new id from keeping an old date: its anchor has to be written within `max_delay_days` of it. It does not stop that replacement itself. Someone who deletes checkpoints and can write to the bucket can make new ones, dated now, and anchor them. The objects of the deleted checkpoints stay in the bucket, but `verify()` does not look for them yet.
+The time window ties each anchor to its checkpoint's date: an anchor only counts if it was written within `max_delay_days` of the checkpoint's `created_at`.
 
 `anchor()` refuses a checkpoint older than `max_delay_days`, because the anchor would be locked and never verify. The anchor row then stays `failed`. If anchoring was down longer than the window, raise `max_delay_days` and run `chronicle:anchor:retry` again.
 
