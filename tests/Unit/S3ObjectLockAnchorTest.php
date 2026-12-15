@@ -141,6 +141,48 @@ it('honors an explicit COMPLIANCE mode', function () {
     expect($captured['ObjectLockMode'])->toBe('COMPLIANCE');
 });
 
+it('defaults the key prefix to chronicle/anchors when no prefix is configured', function () {
+    // The prefix decides where anchors land in the bucket, and a lifecycle or
+    // IAM rule scoped to it. A silent change would write new anchors outside it.
+    $cp = fakeCheckpoint();
+
+    $captured = null;
+    $s3 = makeMockS3Client([
+        function (CommandInterface $cmd, RequestInterface $req) use (&$captured): Result {
+            $captured = $cmd->toArray();
+
+            return new Result(['ETag' => '"etag-abc"', 'VersionId' => 'ver-123']);
+        },
+    ]);
+
+    // No 'prefix' key at all - exercise the default path, not an explicit value.
+    $receipt = (new S3ObjectLockAnchor(['bucket' => 'worm-bucket'], $s3))->anchor($cp);
+
+    expect($captured['Key'])->toBe('chronicle/anchors/'.$cp->id.'.digest')
+        ->and($receipt->reference)->toBe('worm-bucket/chronicle/anchors/'.$cp->id.'.digest@ver-123');
+});
+
+it('defaults retention to 3650 days when no retain_days is configured', function () {
+    // A shorter default would let an anchor's lock expire while its checkpoint
+    // still has to be proven.
+    $this->freezeTime();
+    $cp = fakeCheckpoint();
+
+    $captured = null;
+    $s3 = makeMockS3Client([
+        function (CommandInterface $cmd, RequestInterface $req) use (&$captured): Result {
+            $captured = $cmd->toArray();
+
+            return new Result(['ETag' => '"etag-abc"', 'VersionId' => 'ver-123']);
+        },
+    ]);
+
+    // No 'retain_days' key at all - exercise the default path, not an explicit value.
+    (new S3ObjectLockAnchor(['bucket' => 'worm-bucket'], $s3))->anchor($cp);
+
+    expect($captured['ObjectLockRetainUntilDate'])->toBe(now()->addDays(3650)->format(DATE_ATOM));
+});
+
 /**
  * A GetObject Result for a locked object holding $body.
  *

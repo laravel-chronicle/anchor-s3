@@ -16,7 +16,7 @@ use Throwable;
 
 /**
  * Anchors a checkpoint by writing its digest to an S3 Object Lock (WORM) object
- * in an independent trust domain. anchor() PubObjects the digest under a
+ * in an independent trust domain. anchor() PutObjects the digest under a
  * COMPLIANCE/GOVERNANCE retention; verify() re-reads that exact object version
  * and confirms the stored bytes equal the recomputed digest AND that lock
  * metadata is present - so a rewritten + re-signed checkpoint (which passes
