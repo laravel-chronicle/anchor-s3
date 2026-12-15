@@ -22,6 +22,8 @@ it('does not verify a tampered checkpoint against the anchored object', function
     $bucket = awsLockBucket();
 
     $original = makeCheckpoint('01J0S3TAMPER'.bin2hex(random_bytes(6)));
+    // Created now: verify() accepts only anchors written within max_delay_days.
+    $original->created_at = now()->startOfSecond();
     $anchor = new S3ObjectLockAnchor(
         ['bucket' => $bucket, 'prefix' => 'tamper', 'mode' => 'GOVERNANCE', 'retain_days' => 1],
         $s3,
@@ -34,6 +36,7 @@ it('does not verify a tampered checkpoint against the anchored object', function
         // Same id/version, different chain_hash -> different digest.
         $tampered = makeCheckpoint($original->id);
         $tampered->chain_hash = str_repeat('b', 64);
+        $tampered->created_at = $original->created_at;
 
         expect($anchor->verify($tampered, $receipt))->toBeFalse()
             // The genuine checkpoint still verifies, proving the object is intact.
