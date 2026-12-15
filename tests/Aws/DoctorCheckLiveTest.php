@@ -59,7 +59,7 @@ function awsDoctorStatuses(array $results): array
 it('passes the Object Lock bucket of the test setup', function () {
     $results = awsDoctor(makeAwsS3Client(), awsLockBucket());
 
-    expect(awsDoctorStatuses($results))->toBe([DoctorStatus::Ok, DoctorStatus::Ok, DoctorStatus::Ok, DoctorStatus::Ok]);
+    expect(awsDoctorStatuses($results))->toBe([DoctorStatus::Ok, DoctorStatus::Ok, DoctorStatus::Ok, DoctorStatus::Ok, DoctorStatus::Ok]);
 });
 
 it('fails a plain bucket: versioning and Object Lock off', function () {
@@ -69,7 +69,7 @@ it('fails a plain bucket: versioning and Object Lock off', function () {
     try {
         $results = awsDoctor($s3, $bucket);
 
-        expect(awsDoctorStatuses($results))->toBe([DoctorStatus::Ok, DoctorStatus::Failure, DoctorStatus::Failure, DoctorStatus::Ok])
+        expect(awsDoctorStatuses($results))->toBe([DoctorStatus::Ok, DoctorStatus::Failure, DoctorStatus::Failure, DoctorStatus::Ok, DoctorStatus::Ok])
             ->and($results[1]->message)->toBe("Versioning is off for $bucket")
             ->and($results[2]->message)->toBe("Object Lock is off for $bucket");
     } finally {
@@ -87,7 +87,7 @@ it('fails a versioned bucket without Object Lock, on the Object Lock check only'
 
         $results = awsDoctor($s3, $bucket);
 
-        expect(awsDoctorStatuses($results))->toBe([DoctorStatus::Ok, DoctorStatus::Ok, DoctorStatus::Failure, DoctorStatus::Ok])
+        expect(awsDoctorStatuses($results))->toBe([DoctorStatus::Ok, DoctorStatus::Ok, DoctorStatus::Failure, DoctorStatus::Ok, DoctorStatus::Ok])
             ->and($results[2]->message)->toBe("Object Lock is off for $bucket");
     } finally {
         deleteBucketRecursive($s3, $bucket);

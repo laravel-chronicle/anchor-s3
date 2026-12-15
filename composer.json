@@ -33,7 +33,7 @@
   ],
   "require": {
     "php": "^8.2",
-    "laravel-chronicle/core": "^1.11",
+    "laravel-chronicle/core": "^1.20",
     "aws/aws-sdk-php": "^3.0"
   },
   "require-dev": {

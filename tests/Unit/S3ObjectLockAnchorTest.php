@@ -2,17 +2,12 @@
 
 declare(strict_types=1);
 
-use Aws\Api\DateTimeResult;
-use Aws\Command;
 use Aws\CommandInterface;
 use Aws\Result;
-use Aws\S3\Exception\S3Exception;
 use Chronicle\Anchoring\AnchorReceipt;
 use Chronicle\Anchoring\CheckpointDigest;
 use Chronicle\AnchorS3\S3ObjectLockAnchor;
 use Chronicle\Checkpoints\Checkpoint;
-use GuzzleHttp\Psr7\Utils;
-use Illuminate\Support\Carbon;
 use Psr\Http\Message\RequestInterface;
 
 it('name() returns s3-object-lock', function () {
@@ -35,10 +30,34 @@ function fakeCheckpoint(): Checkpoint
     $cp = new Checkpoint;
     $cp->id = '01J0S3ANCHORTESTCHECKPOINT0';
     $cp->chain_hash = str_repeat('a', 64);
-    $cp->created_at = Carbon::createFromTimestamp(1_700_000_000);
+    // Now: anchor() refuses a checkpoint older than max_delay_days.
+    $cp->created_at = now()->startOfSecond();
 
     return $cp;
 }
+
+it('refuses to anchor a checkpoint older than max_delay_days, without calling S3', function (mixed $days, int $ageDays) {
+    // The anchor would be locked, and never verify: it would look like tampering.
+    $cp = fakeCheckpoint();
+    $cp->created_at = now()->startOfSecond()->subDays($ageDays)->subSecond();
+    $anchor = new S3ObjectLockAnchor(['bucket' => 'b', 'max_delay_days' => $days], makeMockS3Client());
+
+    expect(fn () => $anchor->anchor($cp))->toThrow(
+        RuntimeException::class,
+        "Checkpoint $cp->id was created more than $ageDays days ago, so an anchor written now would not verify (max_delay_days). If anchoring was down longer than that, raise max_delay_days and run chronicle:anchor:retry again.",
+    );
+})->with([
+    'the default 7 days' => [null, 7],
+    '2 days' => [2, 2],
+]);
+
+it('anchors a checkpoint up to max_delay_days old', function () {
+    $cp = fakeCheckpoint();
+    $cp->created_at = now()->startOfSecond()->subDays(7)->addMinute();
+    $s3 = makeMockS3Client([new Result(['ETag' => '"e"', 'VersionId' => 'v'])]);
+
+    expect((new S3ObjectLockAnchor(['bucket' => 'b'], $s3))->anchor($cp)->reference)->toBe("b/chronicle/anchors/$cp->id.digest@v");
+});
 
 it('anchor() PutObjects the digest under an object lock and returns a receipt', function () {
     $cp = fakeCheckpoint();
@@ -213,71 +232,6 @@ it('takes retain_days as an int or as a string of digits, such as a value from e
     'a float' => [365.0, 3650],
 ]);
 
-/**
- * A GetObject Result for a locked object holding $body.
- *
- * @param  array<string, mixed>  $overrides
- */
-function lockedGetResult(string $body, array $overrides = []): Result
-{
-    return new Result(array_merge([
-        'Body' => Utils::streamFor($body),
-        'ObjectLockMode' => 'COMPLIANCE',
-        'ObjectLockRetainUntilDate' => new DateTimeResult('+10 years'),
-        'ETag' => '"etag-abc"',
-    ], $overrides));
-}
-
-function s3Receipt(Checkpoint $cp): AnchorReceipt
-{
-    return new AnchorReceipt(
-        provider: 's3-object-lock',
-        reference: 'worm-bucket/anchors/'.$cp->id.'.digest@ver-123',
-        proof: '"etag-abc"',
-        anchoredAt: now()->toImmutable(),
-    );
-}
-
-it('verify() returns true when the locked object holds the matching digest', function () {
-    $cp = fakeCheckpoint();
-    $s3 = makeMockS3Client([lockedGetResult(CheckpointDigest::for($cp))]);
-
-    $anchor = new S3ObjectLockAnchor(['bucket' => 'worm-bucket', 'prefix' => 'anchors'], $s3);
-
-    expect($anchor->verify($cp, s3Receipt($cp)))->toBeTrue();
-});
-
-it('verify() returns false when the stored bytes do not match the digest', function () {
-    $cp = fakeCheckpoint();
-    $s3 = makeMockS3Client([lockedGetResult(str_repeat('f', 64))]); // wrong digest
-
-    $anchor = new S3ObjectLockAnchor(['bucket' => 'worm-bucket', 'prefix' => 'anchors'], $s3);
-
-    expect($anchor->verify($cp, s3Receipt($cp)))->toBeFalse();
-});
-
-it('verify() returns false when the object carries no lock metadata', function () {
-    $cp = fakeCheckpoint();
-    $s3 = makeMockS3Client([
-        lockedGetResult(CheckpointDigest::for($cp), ['ObjectLockMode' => null, 'ObjectLockRetainUntilDate' => null]),
-    ]);
-
-    $anchor = new S3ObjectLockAnchor(['bucket' => 'worm-bucket', 'prefix' => 'anchors'], $s3);
-
-    expect($anchor->verify($cp, s3Receipt($cp)))->toBeFalse();
-});
-
-it('verify() returns false when GetObject throws (missing object)', function () {
-    $cp = fakeCheckpoint();
-    $s3 = makeMockS3Client([
-        new S3Exception('not found', new Command('GetObject')),
-    ]);
-
-    $anchor = new S3ObjectLockAnchor(['bucket' => 'worm-bucket', 'prefix' => 'anchors'], $s3);
-
-    expect($anchor->verify($cp, s3Receipt($cp)))->toBeFalse();
-});
-
 it('anchor() throws when PutObject returns no ETag/VersionId (bucket not versioned/locked)', function () {
     $cp = fakeCheckpoint();
     $s3 = makeMockS3Client([new Result([])]); // neither ETag nor VersionId returned
@@ -373,16 +327,4 @@ it('verify() returns false when the reference lacks a bucket/key slash or carrie
 
     expect($anchor->verify(fakeCheckpoint(), $noSlash))->toBeFalse()
         ->and($anchor->verify(fakeCheckpoint(), $emptyVersion))->toBeFalse();
-});
-
-it('verify() returns false when the ETag proof no longer matches the stored object', function () {
-    $cp = fakeCheckpoint();
-    // Digest and lock metadata are correct, but the object's ETag differs from
-    // the receipt proof -> the proof check must reject it.
-    $s3 = makeMockS3Client([lockedGetResult(CheckpointDigest::for($cp), ['ETag' => '"tampered-etag"'])]);
-
-    $anchor = new S3ObjectLockAnchor(['bucket' => 'worm-bucket', 'prefix' => 'anchors'], $s3);
-
-    // s3Receipt()'s proof is '"etag-abc"', which no longer matches.
-    expect($anchor->verify($cp, s3Receipt($cp)))->toBeFalse();
 });

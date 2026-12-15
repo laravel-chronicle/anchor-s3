@@ -18,15 +18,15 @@ use Throwable;
  * S3ObjectLockAnchor: the bucket can be reached, versioning and Object Lock
  * are on, and the retention the provider locks anchors with.
  *
- * Two read calls for each bucket, GetBucketVersioning and
- * GetObjectLockConfiguration. It writes nothing: an object it wrote under
+ * Three read calls for each bucket: GetBucketVersioning,
+ * GetObjectLockConfiguration and ListObjectVersions. It writes nothing: an object it wrote under
  * Object Lock could not be deleted again.
  *
  * Nothing is checked while anchoring is off. A provider that can't be loaded,
  * a missing bucket for one, is left to the Anchoring check of Chronicle.
  *
- * IAM: s3:GetBucketVersioning and s3:GetBucketObjectLockConfiguration on the
- * bucket.
+ * IAM: s3:GetBucketVersioning, s3:GetBucketObjectLockConfiguration and
+ * s3:ListBucketVersions on the bucket.
  */
 final class S3ObjectLockDoctorCheck implements DoctorCheck
 {
@@ -88,13 +88,15 @@ final class S3ObjectLockDoctorCheck implements DoctorCheck
     }
 
     /**
-     * Whether the bucket can be reached, and has versioning and Object Lock on.
+     * Whether the bucket can be reached, has versioning and Object Lock on,
+     * and its anchor versions can be listed.
      *
      * @return iterable<DoctorResult>
      */
     private function bucket(string $name, S3ObjectLockAnchor $anchor): iterable
     {
         $bucket = $anchor->bucket();
+        $prefix = $anchor->prefix();
         $label = "Bucket $bucket ($name)";
 
         try {
@@ -102,7 +104,7 @@ final class S3ObjectLockDoctorCheck implements DoctorCheck
             $versioning = $s3->getBucketVersioning(['Bucket' => $bucket]);
         } catch (Throwable $e) {
             yield $this->unreachable($label, $e);
-            yield DoctorResult::skipped("Versioning and Object Lock of $bucket: not checked, because the bucket can't be read");
+            yield DoctorResult::skipped("Versioning, Object Lock and listing of $bucket: not checked, because the bucket can't be read");
 
             return;
         }
@@ -119,6 +121,25 @@ final class S3ObjectLockDoctorCheck implements DoctorCheck
             );
 
         yield $this->objectLock($s3, $bucket);
+        yield $this->listing($s3, $bucket, $prefix);
+    }
+
+    /**
+     * Whether the versions of anchors can be listed: verify() needs it to find
+     * the first version of each anchor's key.
+     */
+    private function listing(S3Client $s3, string $bucket, string $prefix): DoctorResult
+    {
+        try {
+            $s3->listObjectVersions(['Bucket' => $bucket, 'Prefix' => "$prefix/", 'MaxKeys' => 1]);
+        } catch (Throwable $e) {
+            return DoctorResult::failure(
+                "The anchor versions in $bucket can't be listed (".self::code($e).')',
+                'Allow s3:ListBucketVersions on the bucket: chronicle:verify --anchors needs it to find the first version of each anchor.',
+            );
+        }
+
+        return DoctorResult::ok("The anchor versions in $bucket can be listed");
     }
 
     private function objectLock(S3Client $s3, string $bucket): DoctorResult
@@ -181,7 +202,8 @@ final class S3ObjectLockDoctorCheck implements DoctorCheck
     {
         $mode = $anchor->mode();
         $days = $anchor->retainDays();
-        $locks = "$name locks anchors in $mode mode for $days days";
+        $delay = $anchor->maxDelayDays();
+        $locks = "$name locks anchors in $mode mode for $days days, and verifies anchors written up to $delay days after their checkpoint";
 
         /** @var mixed $setMode */
         $setMode = $config['mode'] ?? null;
@@ -196,10 +218,20 @@ final class S3ObjectLockDoctorCheck implements DoctorCheck
         /** @var mixed $setDays */
         $setDays = $config['retain_days'] ?? null;
 
-        if ($setDays !== null && $setDays !== '' && S3ObjectLockAnchor::parseRetainDays($setDays) === null) {
+        if ($setDays !== null && $setDays !== '' && S3ObjectLockAnchor::parseDays($setDays) === null) {
             return DoctorResult::warning(
                 "$locks: its retain_days ".self::show($setDays).' is not a whole number above 0',
                 'Set retain_days to a whole number of days, such as 3650.',
+            );
+        }
+
+        /** @var mixed $setDelay */
+        $setDelay = $config['max_delay_days'] ?? null;
+
+        if ($setDelay !== null && $setDelay !== '' && S3ObjectLockAnchor::parseDays($setDelay) === null) {
+            return DoctorResult::warning(
+                "$locks: its max_delay_days ".self::show($setDelay).' is not a whole number above 0',
+                'Set max_delay_days to a whole number of days, such as 7.',
             );
         }
 

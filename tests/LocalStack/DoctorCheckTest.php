@@ -38,7 +38,7 @@ it('passes a bucket created with Object Lock', function () {
         $results = localStackDoctor($bucket);
 
         expect(array_map(fn (DoctorResult $r) => $r->status, $results))
-            ->toBe([DoctorStatus::Ok, DoctorStatus::Ok, DoctorStatus::Ok, DoctorStatus::Ok]);
+            ->toBe([DoctorStatus::Ok, DoctorStatus::Ok, DoctorStatus::Ok, DoctorStatus::Ok, DoctorStatus::Ok]);
     } finally {
         deleteBucketRecursive($s3, $bucket);
     }
@@ -54,7 +54,7 @@ it('fails a plain bucket: versioning and Object Lock off', function () {
         $results = localStackDoctor($bucket);
 
         expect(array_map(fn (DoctorResult $r) => $r->status, $results))
-            ->toBe([DoctorStatus::Ok, DoctorStatus::Failure, DoctorStatus::Failure, DoctorStatus::Ok])
+            ->toBe([DoctorStatus::Ok, DoctorStatus::Failure, DoctorStatus::Failure, DoctorStatus::Ok, DoctorStatus::Ok])
             ->and($results[1]->message)->toBe("Versioning is off for $bucket")
             ->and($results[2]->message)->toBe("Object Lock is off for $bucket");
     } finally {
