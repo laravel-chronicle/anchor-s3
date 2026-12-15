@@ -183,6 +183,36 @@ it('defaults retention to 3650 days when no retain_days is configured', function
     expect($captured['ObjectLockRetainUntilDate'])->toBe(now()->addDays(3650)->format(DATE_ATOM));
 });
 
+it('takes retain_days as an int or as a string of digits, such as a value from env()', function (mixed $days, int $locked) {
+    $this->freezeTime();
+
+    $captured = null;
+    $s3 = makeMockS3Client([
+        function (CommandInterface $cmd, RequestInterface $req) use (&$captured): Result {
+            $captured = $cmd->toArray();
+
+            return new Result(['ETag' => '"etag-abc"', 'VersionId' => 'ver-123']);
+        },
+    ]);
+
+    $anchor = new S3ObjectLockAnchor(['bucket' => 'worm-bucket', 'retain_days' => $days], $s3);
+    $anchor->anchor(fakeCheckpoint());
+
+    expect($anchor->retainDays())->toBe($locked)
+        ->and($captured['ObjectLockRetainUntilDate'])->toBe(now()->addDays($locked)->format(DATE_ATOM));
+})->with([
+    'an int' => [365, 365],
+    'a string' => ['365', 365],
+    'zero as a string' => ['0', 3650],
+    'zero' => [0, 3650],
+    'a negative string' => ['-5', 3650],
+    'a decimal string' => ['36.5', 3650],
+    'text' => ['abc', 3650],
+    'an empty string' => ['', 3650],
+    'a padded string' => [' 365', 3650],
+    'a float' => [365.0, 3650],
+]);
+
 /**
  * A GetObject Result for a locked object holding $body.
  *

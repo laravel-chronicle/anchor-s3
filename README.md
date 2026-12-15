@@ -62,11 +62,13 @@ Enable anchoring and register the provider in your published `config/chronicle.p
             'bucket' => env('CHRONICLE_S3_ANCHOR_BUCKET'),
             'prefix' => 'chronicle/anchors',   // optional (default 'chronicle/anchors')
             'mode' => 'GOVERNANCE',            // 'GOVERNANCE' or 'COMPLIANCE'; unset defaults to GOVERNANCE
-            'retain_days' => 3650,             // optional; defaults to 3650
+            'retain_days' => env('CHRONICLE_S3_ANCHOR_RETAIN_DAYS', 3650), // optional; defaults to 3650
         ],
     ],
 ],
 ```
+
+`retain_days` takes an int or a string of digits, so a value from `env()` works (anchor-s3 1.2.0 or later; before, a string fell back to 3650 days). Anything else, such as `0` or `36.5`, means the default.
 
 New checkpoints are then anchored automatically. You can also anchor on demand and attest stored anchors with the Chronicle Artisan commands - see the [documentation](https://laravel-chronicle.dev/docs/artisan-commands) for the current command set, since those commands live in the core package.
 
@@ -85,7 +87,7 @@ S3 Object Lock
 
 - **Reachable** - the bucket exists and the credentials can read it. If not, the two checks after it are skipped.
 - **Versioning** and **Object Lock** - both must be on, or S3 refuses the anchor.
-- **Retention** - the mode and days the provider locks anchors with. It warns when `mode` or `retain_days` is set to a value the provider does not take, and so falls back to the default: a lowercase `compliance`, or a `retain_days` from `env()`, which is a string.
+- **Retention** - the mode and days the provider locks anchors with. It warns when `mode` or `retain_days` is set to a value the provider does not take, and so falls back to the default: a lowercase `compliance`, or a `retain_days` that is not a whole number above 0.
 
 It makes two read calls per bucket and writes nothing, so it can run in a deploy script. It checks nothing while anchoring is off.
 

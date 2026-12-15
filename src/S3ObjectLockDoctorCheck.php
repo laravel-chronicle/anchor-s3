@@ -197,10 +197,10 @@ final class S3ObjectLockDoctorCheck implements DoctorCheck
         /** @var mixed $setDays */
         $setDays = $config['retain_days'] ?? null;
 
-        if ($setDays !== null && $setDays !== $days) {
+        if ($setDays !== null && $setDays !== '' && S3ObjectLockAnchor::parseRetainDays($setDays) === null) {
             return DoctorResult::warning(
                 "$locks: its retain_days ".self::show($setDays).' is not a whole number above 0',
-                'Set retain_days to a whole number of days. A value from env() is a string: cast it with (int).',
+                'Set retain_days to a whole number of days, such as 3650.',
             );
         }
 
