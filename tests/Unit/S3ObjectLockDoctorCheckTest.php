@@ -307,3 +307,15 @@ it('shows its results in chronicle:doctor', function () {
         ->toContain('Object Lock is off for worm-bucket')
         ->toContain('put-object-lock-configuration');
 });
+
+it('leaves a bad timeout to the Anchoring check, which names it', function () {
+    s3DoctorUse();
+    config()->set('chronicle-anchor-s3.timeout', 'five');
+    app()->forgetInstance(S3Client::class);
+
+    expect(s3Doctor())->toBe([]);
+
+    Artisan::call('chronicle:doctor');
+
+    expect(Artisan::output())->toContain('chronicle-anchor-s3.timeout must be a number of seconds');
+});

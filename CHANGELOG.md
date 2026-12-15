@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Checks for `chronicle:doctor` (Chronicle 1.18 or later): for each provider on `S3ObjectLockAnchor`, that its bucket can be reached and has versioning and Object Lock on, and the retention it locks anchors with. It warns about a `mode` or `retain_days` the provider does not take. Read calls only; needs `s3:GetBucketVersioning` and `s3:GetBucketObjectLockConfiguration`. Fixes #4.
 - `S3ObjectLockAnchor::bucket()`, `mode()` and `retainDays()`, the values the provider uses after its defaults.
+- Connect and request timeouts on the default `S3Client`: 2 and 5 seconds, set with `CHRONICLE_S3_ANCHOR_CONNECT_TIMEOUT` and `CHRONICLE_S3_ANCHOR_TIMEOUT` (`0` turns one off). Before, an S3 call that hung blocked its caller with no limit. Fixes #23.
 
 ### Changed
 - The exception thrown when S3 PutObject returns no ETag or VersionId now names the object key next to the bucket, and says which of the two was missing. It also points at `chronicle:doctor`. Fixes #11.
