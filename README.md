@@ -16,6 +16,8 @@ It writes each checkpoint's digest - `sha256(id . chain_hash . created_at)` - to
 composer require laravel-chronicle/anchor-s3
 ```
 
+anchor-s3 1.2 needs Chronicle 1.20 or later.
+
 The package auto-registers `AnchorS3ServiceProvider`, which binds a default `Aws\S3\S3Client` from `AWS_DEFAULT_REGION` and the standard AWS credential chain.
 
 The client waits at most 2 seconds for a connection to S3 and 5 seconds for a whole request. Without a limit, an S3 call that hangs would block a queue worker, `chronicle:verify --anchors` or `chronicle:doctor`. Change them with:
@@ -143,11 +145,31 @@ The time window ties each anchor to its checkpoint's date: an anchor only counts
 
 `anchor()` refuses a checkpoint older than `max_delay_days`, because the anchor would be locked and never verify. The anchor row then stays `failed`. If anchoring was down longer than the window, raise `max_delay_days` and run `chronicle:anchor:retry` again.
 
-Keep `bucket` and `prefix` of a provider as they are: anchors are verified against the current ones, so anchors written under an old bucket or prefix no longer verify.
+### The bucket is the record
+
+Chronicle checks this provider from the bucket, not from its anchor rows:
+
+- For each checkpoint, `chronicle:verify --anchors` looks up `<prefix>/<checkpoint id>.digest` and runs the checks above on it. A row set to `failed` or deleted changes nothing. A key with no version means the checkpoint was never anchored to S3, for example while S3 was down; Object Lock keeps every version, so that can't be faked.
+- It also lists every anchor under the prefix, and fails with `anchor_without_checkpoint` on one whose checkpoint is gone. Chronicle never deletes checkpoints, so that means one was deleted outside it.
+
+So:
+
+- One prefix holds the anchors of one ledger. Give staging and production their own prefix or bucket.
+- Keep `bucket` and `prefix` of a provider as they are. Anchors under an old bucket or prefix are not found: their checkpoints count as never anchored to S3.
+- After restoring the database from a backup, the checkpoints made since the backup are gone, and their anchors are not. Check that they are the ones you expect, then list them in the provider's config:
+
+```php
+'s3-object-lock' => [
+    // ...
+    'missing_checkpoints' => ['01JF...', '01JG...'],
+],
+```
+
+The config is outside the database, so someone who can only write to the database can't add to it.
 
 Because the retention headers travel on the same `PutObject` that writes the object, S3 rejects the write outright against a bucket without Object Lock - so a misconfigured bucket fails loudly and leaves nothing behind, rather than silently storing a deletable object that could be mistaken for a real anchor.
 
-`verify()` makes one S3 list call and one read of the first 65 bytes per version of the key, usually one; it is deliberately **not** offline, unlike the core RFC 3161 anchor. That network round trip is the price of an independent, account-isolated trust domain, and it is the point of this adapter.
+`verify()` makes one S3 list call and one read of the first 65 bytes per version of the key, usually one, and `chronicle:verify --anchors` lists the prefix once, one call per 1000 anchors; it is deliberately **not** offline, unlike the core RFC 3161 anchor. That network round trip is the price of an independent, account-isolated trust domain, and it is the point of this adapter.
 
 ## Testing
 

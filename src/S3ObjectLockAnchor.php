@@ -8,7 +8,7 @@ use Aws\S3\S3Client;
 use Chronicle\Anchoring\AnchorReceipt;
 use Chronicle\Anchoring\CheckpointDigest;
 use Chronicle\Checkpoints\Checkpoint;
-use Chronicle\Contracts\AnchorProvider;
+use Chronicle\Contracts\IndexedAnchorProvider;
 use DateTimeInterface;
 use InvalidArgumentException;
 use Psr\Http\Message\StreamInterface;
@@ -24,6 +24,11 @@ use Throwable;
  * offline verification) still FAILS --anchors, because the first version holds
  * the original digest and Object Lock keeps it.
  *
+ * As an IndexedAnchorProvider (Chronicle 1.20), the bucket is the record:
+ * Chronicle checks it by checkpoint id instead of the anchor rows, and fails
+ * on an anchor under the prefix whose checkpoint is gone. So one prefix holds
+ * the anchors of one ledger only.
+ *
  * Config keys (in chronicle.anchoring.providers.<name>):
  *    bucket       - Object-Lock-enabled bucket (required)
  *    prefix       - key prefix (optional, default 'chronicle/anchors')
@@ -33,7 +38,7 @@ use Throwable;
  *    max_delay_days - how many days after its checkpoint an anchor may be
  *                   written and still verify (optional, default 7)
  */
-class S3ObjectLockAnchor implements AnchorProvider
+class S3ObjectLockAnchor implements IndexedAnchorProvider
 {
     /** How many days after its checkpoint an anchor may be written, by default. */
     public const DEFAULT_MAX_DELAY_DAYS = 7;
@@ -223,17 +228,88 @@ class S3ObjectLockAnchor implements AnchorProvider
 
         $bucketKey = substr($receipt->reference, 0, $at);
         $versionId = substr($receipt->reference, $at + 1);
-        $key = $this->objectKey($checkpoint);
 
         // Only the configured bucket and the checkpoint's own key: the stored
         // reference can be rewritten too.
-        if ($bucketKey !== "$this->bucket/$key" || $versionId === '') {
+        if ($bucketKey !== "$this->bucket/{$this->objectKey($checkpoint)}" || $versionId === '') {
             return false;
         }
 
+        return $this->verifyKey($checkpoint, $versionId, $receipt->proof) === true;
+    }
+
+    /**
+     * The anchor the bucket holds for the checkpoint, found by its id, checked
+     * as verify() checks it: Chronicle 1.20 calls this instead of reading the
+     * anchor row, which can be set to failed or deleted (GHSA-r6xh-rq3p-q94f).
+     * Null when the key has no version: Object Lock keeps every version, so
+     * the checkpoint was never anchored here. False when it can't be listed.
+     */
+    public function verifyStored(Checkpoint $checkpoint): ?bool
+    {
+        return $this->verifyKey($checkpoint, null, null);
+    }
+
+    /**
+     * The id of every checkpoint with an anchor under the prefix, from all
+     * versions, so a delete marker hides none. Chronicle 1.20 fails
+     * verification on one whose checkpoint is gone (GHSA-r247-2phq-4cgj).
+     * Keys other than <prefix>/<id>.digest are skipped. Throws when the
+     * bucket can't be listed.
+     *
+     * @return iterable<string>
+     */
+    public function anchoredCheckpointIds(): iterable
+    {
+        $pages = $this->s3->getPaginator('ListObjectVersions', ['Bucket' => $this->bucket, 'Prefix' => "$this->prefix/"]);
+        $start = strlen($this->prefix) + 1;
+        $last = null;
+
+        foreach ($pages as $page) {
+            /** @var mixed $listed */
+            $listed = $page['Versions'] ?? [];
+
+            foreach (is_array($listed) ? $listed : [] as $version) {
+                $key = is_array($version) ? ($version['Key'] ?? null) : null;
+
+                if (! is_string($key) || ! str_ends_with($key, '.digest')) {
+                    continue;
+                }
+
+                $id = substr($key, $start, -strlen('.digest'));
+
+                // Versions of a key are listed together: one id for them all.
+                if ($id === '' || str_contains($id, '/') || $id === $last) {
+                    continue;
+                }
+
+                $last = $id;
+
+                yield $id;
+            }
+        }
+    }
+
+    /**
+     * Whether the checkpoint's key holds its anchor: every version holds the
+     * digest under a lock, the first one was written within the window, and
+     * the named version, when given, is one of them with the given ETag. Null
+     * when the key has no version.
+     */
+    protected function verifyKey(Checkpoint $checkpoint, ?string $versionId, ?string $proof): ?bool
+    {
+        $key = $this->objectKey($checkpoint);
         $versions = $this->versionsOf($key);
 
-        if ($versions === null || ! isset($versions[$versionId])) {
+        if ($versions === null) {
+            return false;
+        }
+
+        if ($versions === []) {
+            return null;
+        }
+
+        if ($versionId !== null && ! isset($versions[$versionId])) {
             return false;
         }
 
@@ -253,7 +329,7 @@ class S3ObjectLockAnchor implements AnchorProvider
                 return false;
             }
 
-            if ($id === $versionId && $receipt->proof !== null && ! hash_equals($receipt->proof, $etag)) {
+            if ($id === $versionId && $proof !== null && ! hash_equals($proof, $etag)) {
                 return false;
             }
         }

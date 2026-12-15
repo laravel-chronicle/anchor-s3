@@ -34,15 +34,18 @@ it('anchors a checkpoint to S3 Object Lock and passes chronicle:verify --anchors
     // succeeds without the test pre-computing the digest. makeMockS3Client() and
     // ref() come from tests/Pest.php (Task 1).
     $capturedDigest = null;
+    $capturedKey = null;
     $client = makeMockS3Client([
         // 1) PutObject from the post-commit AnchorCheckpointJob (sync queue).
-        function (CommandInterface $cmd, RequestInterface $req) use (&$capturedDigest): Result {
+        function (CommandInterface $cmd, RequestInterface $req) use (&$capturedDigest, &$capturedKey): Result {
             $capturedDigest = (string) $cmd['Body'];
+            $capturedKey = (string) $cmd['Key'];
 
             return new Result(['ETag' => '"etag-e2e"', 'VersionId' => 'ver-e2e']);
         },
-        // 2) ListObjectVersions from chronicle:verify --anchors: one version,
-        //    written just now, as the checkpoint was.
+        // 2) ListObjectVersions from chronicle:verify --anchors, which checks
+        //    the bucket by checkpoint id: one version, written just now, as the
+        //    checkpoint was.
         function (CommandInterface $cmd, RequestInterface $req): Result {
             return new Result(['Versions' => [[
                 'Key' => (string) $cmd['Prefix'],
@@ -58,6 +61,17 @@ it('anchors a checkpoint to S3 Object Lock and passes chronicle:verify --anchors
                 'ObjectLockRetainUntilDate' => new DateTimeResult('+10 years'),
                 'ETag' => '"etag-e2e"',
             ]);
+        },
+        // 4) ListObjectVersions of the whole prefix: every anchor in the bucket
+        //    must have its checkpoint.
+        function (CommandInterface $cmd, RequestInterface $req) use (&$capturedKey): Result {
+            expect($cmd['Prefix'])->toBe('anchors/');
+
+            return new Result(['Versions' => [[
+                'Key' => (string) $capturedKey,
+                'VersionId' => 'ver-e2e',
+                'LastModified' => DateTimeResult::fromEpoch(time()),
+            ]]]);
         },
     ]);
 

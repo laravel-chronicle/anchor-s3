@@ -60,7 +60,9 @@ it('fails a rewrite anchored as a new version of the same key', function () {
         $forged = new AnchorReceipt('s3-object-lock', "$bucket/$key@$secondVersion", (string) $put['ETag'], now()->toImmutable());
 
         expect($anchor->verify($rewritten, $forged))->toBeFalse()
-            ->and($anchor->verify($original, $receipt))->toBeFalse();
+            ->and($anchor->verify($original, $receipt))->toBeFalse()
+            // Chronicle 1.20 checks the bucket by checkpoint id, without a row.
+            ->and($anchor->verifyStored($rewritten))->toBeFalse();
     } finally {
         bypassDeleteObjectVersion($s3, $bucket, $key, $firstVersion);
         if ($secondVersion !== null) {

@@ -277,6 +277,13 @@ it('fails a version longer than a digest that starts with it', function () {
     expect(bindingAnchor($s3)->verify($cp, bindingReceipt('worm-bucket/'.BINDING_KEY.'@ver-1')))->toBeFalse();
 });
 
+it('fails a receipt for a key with no version at all', function () {
+    $cp = bindingCheckpoint();
+    [$s3] = bindingS3([]);
+
+    expect(bindingAnchor($s3)->verify($cp, bindingReceipt('worm-bucket/'.BINDING_KEY.'@ver-1')))->toBeFalse();
+});
+
 it('fails a receipt that names a version the key does not have', function () {
     $cp = bindingCheckpoint();
     [$s3] = bindingS3([BINDING_KEY => ['ver-1' => bindingVersion(CheckpointDigest::for($cp))]]);
@@ -377,4 +384,96 @@ it('takes the time of the first version, not of a later retry', function () {
     ]]);
 
     expect(bindingAnchor($s3)->verify($cp, bindingReceipt('worm-bucket/'.BINDING_KEY.'@ver-2', '"etag-2"')))->toBeTrue();
+});
+
+/*
+ * The record (IndexedAnchorProvider, Chronicle 1.20): core checks the bucket
+ * by checkpoint id, without the anchor row (GHSA-r6xh-rq3p-q94f), and lists
+ * it to find anchors whose checkpoint is gone (GHSA-r247-2phq-4cgj).
+ */
+
+it('verifies the stored anchor of a checkpoint without a receipt', function () {
+    $cp = bindingCheckpoint();
+    [$s3] = bindingS3([BINDING_KEY => ['ver-1' => bindingVersion(CheckpointDigest::for($cp))]]);
+
+    expect(bindingAnchor($s3)->verifyStored($cp))->toBeTrue();
+});
+
+it('says the bucket holds no anchor for a checkpoint whose key has no version', function () {
+    $cp = bindingCheckpoint();
+    [$s3, $calls] = bindingS3([BINDING_KEY.'.extra' => ['ver-9' => bindingVersion(str_repeat('f', 64))]]);
+
+    expect(bindingAnchor($s3)->verifyStored($cp))->toBeNull()
+        ->and($calls->getArrayCopy())->toBe(['ListObjectVersions:worm-bucket/'.BINDING_KEY]);
+});
+
+it('fails the stored anchor of a rewritten checkpoint', function () {
+    $cp = bindingCheckpoint();
+    $rewritten = bindingCheckpoint('b');
+    [$s3] = bindingS3([BINDING_KEY => [
+        'ver-1' => bindingVersion(CheckpointDigest::for($cp)),
+        'ver-2' => bindingVersion(CheckpointDigest::for($rewritten), at: 1_700_000_120),
+    ]]);
+
+    expect(bindingAnchor($s3)->verifyStored($rewritten))->toBeFalse()
+        ->and(bindingAnchor($s3)->verifyStored($cp))->toBeFalse();
+});
+
+it('fails the stored anchor when the versions cannot be listed: that is not an absence', function () {
+    $cp = bindingCheckpoint();
+    $client = makeMockS3Client([
+        fn (CommandInterface $cmd) => new S3Exception('denied', $cmd, ['code' => 'AccessDenied']),
+    ]);
+
+    expect(bindingAnchor($client)->verifyStored($cp))->toBeFalse();
+});
+
+it('fails a stored anchor written after max_delay_days', function () {
+    $cp = bindingCheckpoint();
+    [$s3] = bindingS3([BINDING_KEY => ['ver-1' => bindingVersion(CheckpointDigest::for($cp), at: 1_700_000_000 + 8 * 86_400)]]);
+
+    expect(bindingAnchor($s3)->verifyStored($cp))->toBeFalse();
+});
+
+it('lists the checkpoint ids the bucket holds anchors for, once each, over every page', function () {
+    $at = DateTimeResult::fromEpoch(1_700_000_060);
+    $prefix = null;
+    $client = makeMockS3Client([
+        function (CommandInterface $cmd) use (&$prefix, $at): Result {
+            $prefix = $cmd['Prefix'];
+
+            return new Result([
+                'Versions' => [
+                    ['Key' => 'anchors/01AAA.digest', 'VersionId' => 'v2', 'LastModified' => $at],
+                    ['Key' => 'anchors/01AAA.digest', 'VersionId' => 'v1', 'LastModified' => $at],
+                    ['Key' => 'anchors/01BBB.digest', 'VersionId' => 'v1', 'LastModified' => $at],
+                ],
+                'IsTruncated' => true,
+                'NextKeyMarker' => 'anchors/01BBB.digest',
+                'NextVersionIdMarker' => 'v1',
+            ]);
+        },
+        new Result([
+            'Versions' => [
+                ['Key' => 'anchors/01CCC.digest', 'VersionId' => 'v1', 'LastModified' => $at],
+                // Not an anchor of this provider: skipped.
+                ['Key' => 'anchors/nested/01DDD.digest', 'VersionId' => 'v1', 'LastModified' => $at],
+                ['Key' => 'anchors/01EEE.txt', 'VersionId' => 'v1', 'LastModified' => $at],
+                ['Key' => 'anchors/.digest', 'VersionId' => 'v1', 'LastModified' => $at],
+            ],
+            'DeleteMarkers' => [['Key' => 'anchors/01FFF.digest', 'VersionId' => 'd1']],
+            'IsTruncated' => false,
+        ]),
+    ]);
+
+    expect(iterator_to_array(bindingAnchor($client)->anchoredCheckpointIds(), false))->toBe(['01AAA', '01BBB', '01CCC'])
+        ->and($prefix)->toBe('anchors/');
+});
+
+it('throws when the bucket cannot be listed', function () {
+    $client = makeMockS3Client([
+        fn (CommandInterface $cmd) => new S3Exception('denied', $cmd, ['code' => 'AccessDenied']),
+    ]);
+
+    expect(fn () => iterator_to_array(bindingAnchor($client)->anchoredCheckpointIds()))->toThrow(S3Exception::class);
 });
