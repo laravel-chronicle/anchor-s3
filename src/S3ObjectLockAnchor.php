@@ -18,11 +18,11 @@ use Throwable;
 /**
  * Anchors a checkpoint by writing its digest to an S3 Object Lock (WORM) object
  * in an independent trust domain. anchor() PutObjects the digest under a
- * COMPLIANCE/GOVERNANCE retention; verify() re-reads that exact object version
- * and confirms the stored bytes equal the recomputed digest AND that lock
- * metadata is present - so a rewritten + re-signed checkpoint (which passes
- * offline verification) still FAILS --anchors, because its recomputed digest no
- * longer matches the immutable object.
+ * COMPLIANCE/GOVERNANCE retention, to <prefix>/<checkpoint id>.digest;
+ * verify() checks every version of that key, and when the first one was
+ * written. A rewritten + re-signed checkpoint that keeps its id (which passes
+ * offline verification) still FAILS --anchors, because the first version holds
+ * the original digest and Object Lock keeps it.
  *
  * Config keys (in chronicle.anchoring.providers.<name>):
  *    bucket       - Object-Lock-enabled bucket (required)
@@ -38,8 +38,15 @@ class S3ObjectLockAnchor implements AnchorProvider
     /** How many days after its checkpoint an anchor may be written, by default. */
     public const DEFAULT_MAX_DELAY_DAYS = 7;
 
-    /** How much earlier than its checkpoint an anchor may be dated: clocks differ. */
-    protected const CLOCK_SKEW_SECONDS = 300;
+    /**
+     * How much earlier than its checkpoint an anchor may be dated. S3 takes
+     * requests from clocks up to 15 minutes off, and the PHP SDK does not
+     * correct for it, so the app's clock can be that far ahead of S3's.
+     */
+    protected const CLOCK_SKEW_SECONDS = 900;
+
+    /** A digest is 64 bytes: read one more, to tell a longer body apart. */
+    protected const READ_RANGE = 'bytes=0-64';
 
     /** More versions than this under one key, and the anchor fails. Retries leave a few. */
     protected const MAX_VERSIONS = 10;
@@ -148,6 +155,12 @@ class S3ObjectLockAnchor implements AnchorProvider
 
     public function anchor(Checkpoint $checkpoint): AnchorReceipt
     {
+        // An anchor written after the window is locked and never verifies, so
+        // it would look like tampering. Refuse it: the anchor row stays failed.
+        if (now()->getTimestamp() > $checkpoint->created_at->getTimestamp() + $this->maxDelayDays * 86_400) {
+            throw new RuntimeException("Checkpoint $checkpoint->id was created more than $this->maxDelayDays days ago, so an anchor written now would not verify (max_delay_days). If anchoring was down longer than that, raise max_delay_days and run chronicle:anchor:retry again.");
+        }
+
         $digest = CheckpointDigest::for($checkpoint);
         $key = $this->objectKey($checkpoint);
         $retainUntil = now()->addDays($this->retainDays)->toImmutable();
@@ -266,9 +279,15 @@ class S3ObjectLockAnchor implements AnchorProvider
                 $listed = $page['Versions'] ?? [];
 
                 foreach (is_array($listed) ? $listed : [] as $version) {
-                    // The prefix also matches longer keys.
-                    if (! is_array($version) || ($version['Key'] ?? null) !== $key) {
-                        continue;
+                    if (! is_array($version)) {
+                        return null;
+                    }
+
+                    // The prefix also matches longer keys. S3 lists keys in
+                    // byte order, so the exact key comes first: the first
+                    // other key ends its versions.
+                    if (($version['Key'] ?? null) !== $key) {
+                        return $versions;
                     }
 
                     $id = $version['VersionId'] ?? null;
@@ -302,6 +321,8 @@ class S3ObjectLockAnchor implements AnchorProvider
                 'Bucket' => $this->bucket,
                 'Key' => $key,
                 'VersionId' => $versionId,
+                // Not the whole body: a huge version may have been written here.
+                'Range' => self::READ_RANGE,
             ]);
         } catch (Throwable) {
             return null;

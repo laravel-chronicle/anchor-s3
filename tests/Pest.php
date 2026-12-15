@@ -7,7 +7,6 @@ use Aws\S3\S3Client;
 use Chronicle\AnchorS3\Tests\TestCase;
 use Chronicle\Checkpoints\Checkpoint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Carbon;
 
 /**
  * Unit tier (mocked, zero-config). Runs on `composer test`. No I/O.
@@ -70,7 +69,8 @@ function makeCheckpoint(string $id = '01J0S3ANCHORTESTCHECKPOINT0'): Checkpoint
     $cp = new Checkpoint;
     $cp->id = $id;
     $cp->chain_hash = str_repeat('a', 64);
-    $cp->created_at = Carbon::createFromTimestamp(1_700_000_000);
+    // Now: anchor() refuses a checkpoint older than max_delay_days.
+    $cp->created_at = now()->startOfSecond();
 
     return $cp;
 }

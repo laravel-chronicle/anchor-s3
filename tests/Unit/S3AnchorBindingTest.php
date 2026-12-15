@@ -72,6 +72,8 @@ function bindingS3(array $keys): array
             if ($cmd['Bucket'] !== 'worm-bucket') {
                 $mock->append(new S3Exception('no', $cmd, ['code' => 'NoSuchBucket']));
             } elseif ($cmd->getName() === 'ListObjectVersions') {
+                // S3 lists keys in byte order.
+                ksort($keys, SORT_STRING);
                 $versions = [];
                 foreach ($keys as $key => $byId) {
                     if (! str_starts_with($key, (string) $cmd['Prefix'])) {
@@ -220,6 +222,61 @@ it('ignores versions of other keys that share the prefix', function () {
     expect(bindingAnchor($s3)->verify($cp, bindingReceipt('worm-bucket/'.BINDING_KEY.'@ver-1')))->toBeTrue();
 });
 
+it('stops listing at the first longer key: the exact key comes first', function () {
+    // Many longer keys under the same prefix would otherwise be paged through.
+    $cp = bindingCheckpoint();
+    $digest = CheckpointDigest::for($cp);
+    $client = makeMockS3Client([
+        new Result([
+            'Versions' => [
+                ['Key' => BINDING_KEY, 'VersionId' => 'ver-1', 'LastModified' => DateTimeResult::fromEpoch(1_700_000_060)],
+                ['Key' => BINDING_KEY.'.extra', 'VersionId' => 'ver-9', 'LastModified' => DateTimeResult::fromEpoch(1_700_000_060)],
+            ],
+            'IsTruncated' => true,
+            'NextKeyMarker' => BINDING_KEY.'.extra',
+            'NextVersionIdMarker' => 'ver-9',
+        ]),
+        // No second page is asked for: this answers the GetObject.
+        new Result([
+            'Body' => Utils::streamFor($digest),
+            'ETag' => '"etag-abc"',
+            'ObjectLockMode' => 'GOVERNANCE',
+            'ObjectLockRetainUntilDate' => new DateTimeResult('+10 years'),
+        ]),
+    ]);
+
+    expect(bindingAnchor($client)->verify($cp, bindingReceipt('worm-bucket/'.BINDING_KEY.'@ver-1')))->toBeTrue();
+});
+
+it('reads only the first 65 bytes of each version', function () {
+    // A digest is 64 bytes. A huge version written under the key is not downloaded.
+    $cp = bindingCheckpoint();
+    $range = null;
+    $client = makeMockS3Client([
+        new Result(['Versions' => [['Key' => BINDING_KEY, 'VersionId' => 'ver-1', 'LastModified' => DateTimeResult::fromEpoch(1_700_000_060)]]]),
+        function (CommandInterface $cmd) use (&$range, $cp): Result {
+            $range = $cmd['Range'];
+
+            return new Result([
+                'Body' => Utils::streamFor(CheckpointDigest::for($cp)),
+                'ETag' => '"etag-abc"',
+                'ObjectLockMode' => 'GOVERNANCE',
+                'ObjectLockRetainUntilDate' => new DateTimeResult('+10 years'),
+            ]);
+        },
+    ]);
+
+    expect(bindingAnchor($client)->verify($cp, bindingReceipt('worm-bucket/'.BINDING_KEY.'@ver-1')))->toBeTrue()
+        ->and($range)->toBe('bytes=0-64');
+});
+
+it('fails a version longer than a digest that starts with it', function () {
+    $cp = bindingCheckpoint();
+    [$s3] = bindingS3([BINDING_KEY => ['ver-1' => bindingVersion(CheckpointDigest::for($cp).'x')]]);
+
+    expect(bindingAnchor($s3)->verify($cp, bindingReceipt('worm-bucket/'.BINDING_KEY.'@ver-1')))->toBeFalse();
+});
+
 it('fails a receipt that names a version the key does not have', function () {
     $cp = bindingCheckpoint();
     [$s3] = bindingS3([BINDING_KEY => ['ver-1' => bindingVersion(CheckpointDigest::for($cp))]]);
@@ -234,8 +291,10 @@ it('checks when the first version was written', function (int $at, bool $valid) 
     expect(bindingAnchor($s3)->verify($cp, bindingReceipt('worm-bucket/'.BINDING_KEY.'@ver-1')))->toBe($valid);
 })->with([
     'a second after the checkpoint' => [1_700_000_001, true],
-    '5 minutes before it (clock skew)' => [1_700_000_000 - 300, true],
-    'more than 5 minutes before it' => [1_700_000_000 - 301, false],
+    // S3 takes requests from clocks up to 15 minutes off, so the app's clock
+    // can date the checkpoint that much later than S3 dates the anchor.
+    '15 minutes before it (clock skew)' => [1_700_000_000 - 900, true],
+    'more than 15 minutes before it' => [1_700_000_000 - 901, false],
     '7 days after it' => [1_700_000_000 + 7 * 86_400, true],
     'more than 7 days after it' => [1_700_000_000 + 7 * 86_400 + 1, false],
 ]);

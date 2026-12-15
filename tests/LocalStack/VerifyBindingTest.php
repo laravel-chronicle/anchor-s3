@@ -45,15 +45,17 @@ it('verifies an anchor, and fails a rewrite anchored as a new version of its key
     }
 });
 
-it('fails an anchor of a checkpoint created more than max_delay_days before it', function () {
+it('writes no anchor for a checkpoint created more than max_delay_days ago', function () {
     $s3 = makeLocalStackClient();
     $bucket = createLocalStackLockBucket($s3);
 
     try {
-        $checkpoint = makeCheckpoint(); // created in 2023
+        $checkpoint = makeCheckpoint();
+        $checkpoint->created_at = now()->subDays(8);
         $anchor = new S3ObjectLockAnchor(['bucket' => $bucket, 'prefix' => 'anchors', 'mode' => 'GOVERNANCE', 'retain_days' => 1], $s3);
 
-        expect($anchor->verify($checkpoint, $anchor->anchor($checkpoint)))->toBeFalse();
+        expect(fn () => $anchor->anchor($checkpoint))->toThrow(RuntimeException::class, 'would not verify')
+            ->and($s3->listObjectVersions(['Bucket' => $bucket])['Versions'] ?? [])->toBe([]);
     } finally {
         deleteBucketRecursive($s3, $bucket);
     }
